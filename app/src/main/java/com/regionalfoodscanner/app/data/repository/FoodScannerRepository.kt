@@ -1,0 +1,279 @@
+package com.regionalfoodscanner.app.data.repository
+
+import com.regionalfoodscanner.app.data.local.OfflineRecipeSeedData
+import com.regionalfoodscanner.app.data.local.dao.MealDao
+import com.regionalfoodscanner.app.data.local.dao.OfflineRecipeDao
+import com.regionalfoodscanner.app.data.local.entity.MealIngredientEntity
+import com.regionalfoodscanner.app.data.local.entity.MealLogEntity
+import com.regionalfoodscanner.app.data.local.entity.RepeatMealCacheEntity
+import com.regionalfoodscanner.app.data.model.ConfirmedIngredient
+import com.regionalfoodscanner.app.data.model.DailyMacroSummary
+import com.regionalfoodscanner.app.data.model.DetectIngredientsResponse
+import com.regionalfoodscanner.app.data.model.MealScoreResponse
+import com.regionalfoodscanner.app.data.model.MealSource
+import com.regionalfoodscanner.app.data.model.RecipeSuggestion
+import com.regionalfoodscanner.app.data.model.ScanQuotaStatus
+import com.regionalfoodscanner.app.data.model.UserGoal
+import com.regionalfoodscanner.app.data.model.toCacheSignature
+import com.regionalfoodscanner.app.data.offline.OfflineRecipeMatcher
+import com.regionalfoodscanner.app.data.preferences.UserPreferencesRepository
+import com.regionalfoodscanner.app.data.remote.FirebaseAuthManager
+import com.regionalfoodscanner.app.data.remote.FirestoreQuotaRepository
+import com.regionalfoodscanner.app.data.remote.GeminiFoodAnalyzer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import java.time.LocalDate
+
+data class ScoredMealResult(
+    val score: MealScoreResponse,
+    val source: MealSource,
+    val updatedQuota: ScanQuotaStatus?,
+)
+
+interface FoodScannerRepository {
+    fun observeTodaySummary(): Flow<DailyMacroSummary>
+    suspend fun updateGoal(goal: UserGoal)
+    suspend fun ensureSessionAndQuota(): ScanQuotaStatus?
+    suspend fun detectIngredientsFromPhoto(compressedJpeg: ByteArray): Result<DetectIngredientsResponse>
+    suspend fun scoreAndLogConfirmedMeal(
+        mealName: String,
+        cuisineTag: String,
+        ingredients: List<ConfirmedIngredient>,
+        userGoal: UserGoal,
+    ): Result<ScoredMealResult>
+    suspend fun getOfflineSuggestions(
+        remainingCalories: Int,
+        remainingProteinGrams: Double,
+        goal: UserGoal,
+    ): List<RecipeSuggestion>
+}
+
+class DefaultFoodScannerRepository(
+    private val mealDao: MealDao,
+    private val recipeDao: OfflineRecipeDao,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val authManager: FirebaseAuthManager,
+    private val quotaRepository: FirestoreQuotaRepository,
+    private val geminiAnalyzer: GeminiFoodAnalyzer,
+    private val isCloudAvailable: () -> Boolean,
+) : FoodScannerRepository {
+
+    override fun observeTodaySummary(): Flow<DailyMacroSummary> {
+        val today = LocalDate.now().toEpochDay()
+        return combine(
+            preferencesRepository.macroTargets,
+            mealDao.observeDailyTotals(today),
+        ) { targets, totals ->
+            DailyMacroSummary(
+                epochDay = today,
+                targets = targets,
+                caloriesConsumed = totals.caloriesConsumed,
+                proteinConsumed = totals.proteinConsumed,
+                carbsConsumed = totals.carbsConsumed,
+                fatsConsumed = totals.fatsConsumed,
+                fiberConsumed = totals.fiberConsumed,
+                mealsLoggedCount = totals.mealsLoggedCount,
+            )
+        }
+    }
+
+    override suspend fun updateGoal(goal: UserGoal) {
+        preferencesRepository.updateGoal(goal)
+    }
+
+    override suspend fun ensureSessionAndQuota(): ScanQuotaStatus? {
+        if (!isCloudAvailable()) return null
+        val uid = authManager.ensureSignedInAnonymously().getOrNull() ?: return null
+        return quotaRepository.getQuotaStatus(uid).getOrNull()
+    }
+
+    override suspend fun detectIngredientsFromPhoto(
+        compressedJpeg: ByteArray,
+    ): Result<DetectIngredientsResponse> = runCatching {
+        check(isCloudAvailable()) {
+            "Cloud scan unavailable. Add app/google-services.json or use the sample meal flow."
+        }
+        val uid = authManager.ensureSignedInAnonymously().getOrThrow()
+        quotaRepository.incrementScanCounter(uid).getOrThrow()
+        geminiAnalyzer.detectIngredients(compressedJpeg).getOrThrow()
+    }
+
+    override suspend fun scoreAndLogConfirmedMeal(
+        mealName: String,
+        cuisineTag: String,
+        ingredients: List<ConfirmedIngredient>,
+        userGoal: UserGoal,
+    ): Result<ScoredMealResult> = runCatching {
+        val summaryBefore = observeTodaySummary().first()
+        val signature = ingredients.toCacheSignature()
+        val nowMs = System.currentTimeMillis()
+        val today = LocalDate.now().toEpochDay()
+
+        // 1) Repeat-meal cache check (0 cloud tokens!)
+        val cached = mealDao.findCachedMeal(signature, userGoal)
+        val (score, source, updatedQuota) = if (cached != null) {
+            mealDao.recordCacheHit(signature, userGoal, nowMs)
+            Triple(
+                MealScoreResponse(
+                    calories = cached.calories,
+                    proteinGrams = cached.proteinGrams,
+                    carbsGrams = cached.carbsGrams,
+                    fatsGrams = cached.fatsGrams,
+                    fiberGrams = cached.fiberGrams,
+                    goalScore = cached.goalScore,
+                    actionableTip = cached.actionableTip,
+                ),
+                MealSource.REPEAT_CACHE,
+                null,
+            )
+        } else if (isCloudAvailable()) {
+            // 2) Step 3: Text-only Gemini Flash-Lite call
+            val uid = authManager.ensureSignedInAnonymously().getOrThrow()
+            val cloudScore = geminiAnalyzer.scoreConfirmedMeal(
+                mealName = mealName,
+                ingredients = ingredients,
+                userGoal = userGoal,
+                remainingCalories = summaryBefore.caloriesRemaining,
+                remainingProteinGrams = summaryBefore.proteinRemaining,
+            ).getOrThrow()
+            val quota = quotaRepository.getQuotaStatus(uid).getOrNull()
+            Triple(cloudScore, MealSource.CLOUD_FLASH_LITE, quota)
+        } else {
+            // 3) Offline deterministic fallback for preview/unconfigured environments
+            Triple(
+                buildOfflineEstimate(ingredients, userGoal),
+                MealSource.OFFLINE_ESTIMATE,
+                null,
+            )
+        }
+
+        persistMealAndCache(
+            today = today,
+            nowMs = nowMs,
+            mealName = mealName,
+            cuisineTag = cuisineTag,
+            userGoal = userGoal,
+            ingredients = ingredients,
+            score = score,
+            source = source,
+            signature = signature,
+        )
+        ScoredMealResult(score = score, source = source, updatedQuota = updatedQuota)
+    }
+
+    override suspend fun getOfflineSuggestions(
+        remainingCalories: Int,
+        remainingProteinGrams: Double,
+        goal: UserGoal,
+    ): List<RecipeSuggestion> {
+        if (recipeDao.countRecipes() == 0) {
+            recipeDao.insertAll(OfflineRecipeSeedData.recipes)
+        }
+        val vegOnly = preferencesRepository.preferVegetarian.first()
+        val candidates = recipeDao.findRecipesWithinCeilings(
+            maxCalories = remainingCalories,
+            maxProteinGrams = remainingProteinGrams,
+        )
+        return OfflineRecipeMatcher.matchWithinCeilings(
+            catalog = candidates,
+            remainingCalories = remainingCalories,
+            remainingProteinGrams = remainingProteinGrams,
+            goal = goal,
+            vegetarianOnly = vegOnly,
+            limit = 3,
+        )
+    }
+
+    private suspend fun persistMealAndCache(
+        today: Long,
+        nowMs: Long,
+        mealName: String,
+        cuisineTag: String,
+        userGoal: UserGoal,
+        ingredients: List<ConfirmedIngredient>,
+        score: MealScoreResponse,
+        source: MealSource,
+        signature: String,
+    ) {
+        val mealEntity = MealLogEntity(
+            epochDay = today,
+            timestampEpochMs = nowMs,
+            mealName = mealName,
+            cuisineTag = cuisineTag,
+            userGoal = userGoal,
+            calories = score.calories,
+            proteinGrams = score.proteinGrams,
+            carbsGrams = score.carbsGrams,
+            fatsGrams = score.fatsGrams,
+            fiberGrams = score.fiberGrams,
+            goalScore = score.goalScore,
+            actionableTip = score.actionableTip,
+            source = source,
+            cacheSignature = signature,
+        )
+        val ingredientEntities = ingredients.map { item ->
+            MealIngredientEntity(
+                mealId = 0,
+                name = item.name,
+                grams = item.grams,
+                isHiddenEstimate = item.isHiddenEstimate,
+                wasUserEdited = item.wasUserEdited,
+            )
+        }
+        mealDao.insertMealWithIngredients(mealEntity, ingredientEntities)
+
+        if (source == MealSource.CLOUD_FLASH_LITE && signature.isNotBlank()) {
+            mealDao.upsertCachedMeal(
+                RepeatMealCacheEntity(
+                    cacheSignature = signature,
+                    mealName = mealName,
+                    userGoal = userGoal,
+                    calories = score.calories,
+                    proteinGrams = score.proteinGrams,
+                    carbsGrams = score.carbsGrams,
+                    fatsGrams = score.fatsGrams,
+                    fiberGrams = score.fiberGrams,
+                    goalScore = score.goalScore,
+                    actionableTip = score.actionableTip,
+                    lastUsedEpochMs = nowMs,
+                ),
+            )
+        }
+    }
+
+    private fun buildOfflineEstimate(
+        ingredients: List<ConfirmedIngredient>,
+        goal: UserGoal,
+    ): MealScoreResponse {
+        val totalGrams = ingredients.sumOf { it.grams }.coerceAtLeast(1)
+        val hiddenFatGrams = ingredients.filter { it.isHiddenEstimate }.sumOf { it.grams }
+        val nonFatGrams = (totalGrams - hiddenFatGrams).coerceAtLeast(0)
+
+        val calories = (nonFatGrams * 1.35 + hiddenFatGrams * 9.0).toInt()
+        val protein = (nonFatGrams * 0.065)
+        val carbs = (nonFatGrams * 0.16)
+        val fats = (nonFatGrams * 0.03 + hiddenFatGrams * 0.95)
+        val fiber = (nonFatGrams * 0.022)
+        val score = when (goal) {
+            UserGoal.FAT_LOSS -> if (hiddenFatGrams <= 10) 3.8 else 2.9
+            UserGoal.MUSCLE_GAIN -> if (protein >= 25.0) 4.2 else 3.2
+            UserGoal.MAINTENANCE -> 3.9
+        }
+        val tip = if (hiddenFatGrams > 10) {
+            "Halving the tadka ghee/oil saves ~${(hiddenFatGrams / 2) * 9} kcal while keeping flavor."
+        } else {
+            "Pair with 100g hung curd or sprouts to raise protein density cleanly."
+        }
+
+        return MealScoreResponse(
+            calories = calories,
+            proteinGrams = protein,
+            carbsGrams = carbs,
+            fatsGrams = fats,
+            fiberGrams = fiber,
+            goalScore = score,
+            actionableTip = tip,
+        )
+    }
+}
