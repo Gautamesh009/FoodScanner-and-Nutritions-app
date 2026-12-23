@@ -61,27 +61,14 @@ class RemoteConfigManager {
     fun currentConfig(): RemoteAiConfig = cachedConfig
 
     private fun readConfig(): RemoteAiConfig {
-        val defaults = defaultConfig()
-        return RemoteAiConfig(
-            flashModelName = remoteConfig.getString(KEY_FLASH_MODEL)
-                .ifBlank { defaults.flashModelName },
-            flashLiteModelName = remoteConfig.getString(KEY_FLASH_LITE_MODEL)
-                .ifBlank { defaults.flashLiteModelName },
-            detectIngredientsPrompt = remoteConfig.getString(KEY_DETECT_PROMPT)
-                .ifBlank { defaults.detectIngredientsPrompt },
-            scoreMealPrompt = remoteConfig.getString(KEY_SCORE_PROMPT)
-                .ifBlank { defaults.scoreMealPrompt },
-            dailyScanQuotaCap = remoteConfig.getLong(KEY_DAILY_QUOTA)
-                .toInt()
-                .coerceIn(1, MAX_DAILY_QUOTA),
-            stepOneThinkingLevel = SupportedThinkingLevel.parseOrDefault(
-                remoteConfig.getString(KEY_STEP1_THINKING),
-                fallback = SupportedThinkingLevel.LOW,
-            ),
-            stepThreeThinkingLevel = SupportedThinkingLevel.parseOrDefault(
-                remoteConfig.getString(KEY_STEP3_THINKING),
-                fallback = SupportedThinkingLevel.LOW,
-            ),
+        return sanitizeConfig(
+            flashModelName = remoteConfig.getString(KEY_FLASH_MODEL),
+            flashLiteModelName = remoteConfig.getString(KEY_FLASH_LITE_MODEL),
+            detectIngredientsPrompt = remoteConfig.getString(KEY_DETECT_PROMPT),
+            scoreMealPrompt = remoteConfig.getString(KEY_SCORE_PROMPT),
+            dailyScanQuotaCap = remoteConfig.getLong(KEY_DAILY_QUOTA).toInt(),
+            stepOneThinkingRaw = remoteConfig.getString(KEY_STEP1_THINKING),
+            stepThreeThinkingRaw = remoteConfig.getString(KEY_STEP3_THINKING),
         )
     }
 
@@ -108,7 +95,42 @@ class RemoteConfigManager {
         const val KEY_STEP3_THINKING = "step3_thinking_level"
 
         private const val DEFAULT_FETCH_INTERVAL_SECONDS = 3600L
-        private const val MAX_DAILY_QUOTA = 100
+        const val MIN_DAILY_QUOTA = 1
+        const val MAX_DAILY_QUOTA = 100
+
+        /**
+         * Pure sanitizer so Remote Config guardrails can be unit-tested on the JVM.
+         */
+        fun sanitizeConfig(
+            flashModelName: String?,
+            flashLiteModelName: String?,
+            detectIngredientsPrompt: String?,
+            scoreMealPrompt: String?,
+            dailyScanQuotaCap: Int,
+            stepOneThinkingRaw: String?,
+            stepThreeThinkingRaw: String?,
+        ): RemoteAiConfig {
+            val defaults = defaultConfig()
+            return RemoteAiConfig(
+                flashModelName = flashModelName?.takeIf { it.isNotBlank() }
+                    ?: defaults.flashModelName,
+                flashLiteModelName = flashLiteModelName?.takeIf { it.isNotBlank() }
+                    ?: defaults.flashLiteModelName,
+                detectIngredientsPrompt = detectIngredientsPrompt?.takeIf { it.isNotBlank() }
+                    ?: defaults.detectIngredientsPrompt,
+                scoreMealPrompt = scoreMealPrompt?.takeIf { it.isNotBlank() }
+                    ?: defaults.scoreMealPrompt,
+                dailyScanQuotaCap = dailyScanQuotaCap.coerceIn(MIN_DAILY_QUOTA, MAX_DAILY_QUOTA),
+                stepOneThinkingLevel = SupportedThinkingLevel.parseOrDefault(
+                    stepOneThinkingRaw,
+                    fallback = SupportedThinkingLevel.LOW,
+                ),
+                stepThreeThinkingLevel = SupportedThinkingLevel.parseOrDefault(
+                    stepThreeThinkingRaw,
+                    fallback = SupportedThinkingLevel.LOW,
+                ),
+            )
+        }
 
         fun defaultConfig(): RemoteAiConfig = RemoteAiConfig(
             flashModelName = "gemini-2.5-flash",

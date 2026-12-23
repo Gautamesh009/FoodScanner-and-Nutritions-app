@@ -30,6 +30,7 @@ class GeminiFoodAnalyzer(
      */
     suspend fun detectIngredients(compressedJpeg: ByteArray): Result<DetectIngredientsResponse> =
         runCatching {
+            require(compressedJpeg.isNotEmpty()) { "Compressed JPEG payload must not be empty." }
             val config = remoteConfigManager.fetchAndActivate()
             val bitmap = BitmapFactory.decodeByteArray(compressedJpeg, 0, compressedJpeg.size)
                 ?: error("Compressed JPEG could not be decoded into a Bitmap.")

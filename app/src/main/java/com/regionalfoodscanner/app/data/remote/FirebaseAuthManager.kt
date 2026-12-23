@@ -1,11 +1,9 @@
 package com.regionalfoodscanner.app.data.remote
 
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.tasks.await
-import kotlin.getValue
 
 /**
  * Handles silent anonymous authentication on launch and optional Google Sign-In linking.
