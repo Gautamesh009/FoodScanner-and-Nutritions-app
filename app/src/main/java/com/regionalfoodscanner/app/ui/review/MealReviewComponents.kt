@@ -1,5 +1,6 @@
 package com.regionalfoodscanner.app.ui.review
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Remove
@@ -23,7 +25,6 @@ import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -33,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -118,6 +120,10 @@ private fun BudgetProgressRow(
     progress: Float,
     isPrimary: Boolean,
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        label = "${label}Progress",
+    )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -140,7 +146,7 @@ private fun BudgetProgressRow(
             )
         }
         LinearProgressIndicator(
-            progress = { progress },
+            progress = { animatedProgress },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
@@ -167,6 +173,20 @@ fun IngredientRowCard(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showGramsDialog by remember(ingredient.id) { mutableStateOf(false) }
+
+    if (showGramsDialog) {
+        EditGramsDialog(
+            ingredientName = ingredient.name,
+            initialGrams = ingredient.grams,
+            onDismiss = { showGramsDialog = false },
+            onConfirm = { newGrams ->
+                showGramsDialog = false
+                onUpdateGrams(newGrams)
+            },
+        )
+    }
+
     val containerColor = if (ingredient.isHiddenEstimate) {
         MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
     } else {
@@ -250,11 +270,30 @@ fun IngredientRowCard(
                         )
                     }
 
-                    Text(
-                        text = "${ingredient.grams} g",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Surface(
+                        onClick = { showGramsDialog = true },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "${ingredient.grams} g",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Edit grams directly",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
 
                     FilledTonalIconButton(
                         onClick = { onUpdateGrams(ingredient.grams + step) },
@@ -435,15 +474,26 @@ fun OfflineSuggestionCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                AssistChip(
-                    onClick = {},
-                    label = {
-                        Text(
-                            text = if (recipe.isVegetarian) "Veg" else "Non-Veg",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (recipe.isVegetarian) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
                     },
-                )
+                ) {
+                    Text(
+                        text = if (recipe.isVegetarian) "Veg" else "Non-Veg",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (recipe.isVegetarian) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -483,8 +533,62 @@ private fun MetaItem(
 }
 
 /**
+ * Alert banner shown when Gemini Flash inferred hidden cooking fats (ghee/oil).
+ */
+@Composable
+fun HiddenFatNoticeBanner(
+    hiddenItemCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    val label = if (hiddenItemCount == 1) {
+        "1 inferred hidden fat item — confirm ghee/tadka oil before rating."
+    } else {
+        "$hiddenItemCount inferred hidden fat items — confirm quantities before rating."
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.tertiary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
+}
+
+private data class QuickIngredientPreset(
+    val name: String,
+    val grams: Int,
+    val isHiddenFat: Boolean,
+)
+
+private val commonRegionalPresets = listOf(
+    QuickIngredientPreset("Ghee", 5, isHiddenFat = true),
+    QuickIngredientPreset("Tadka Oil", 10, isHiddenFat = true),
+    QuickIngredientPreset("Curd", 100, isHiddenFat = false),
+    QuickIngredientPreset("Phulka", 35, isHiddenFat = false),
+    QuickIngredientPreset("Boiled Egg", 50, isHiddenFat = false),
+    QuickIngredientPreset("Paneer", 50, isHiddenFat = false),
+)
+
+/**
  * Local-only modal dialog to add a missing item (Step 2) without cloud calls.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddIngredientDialog(
     onDismiss: () -> Unit,
@@ -500,7 +604,32 @@ fun AddIngredientDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Missing Ingredient") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Quick add",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    commonRegionalPresets.forEach { preset ->
+                        SuggestionChip(
+                            onClick = {
+                                name = preset.name
+                                gramsText = preset.grams.toString()
+                                isHiddenFat = preset.isHiddenFat
+                            },
+                            label = {
+                                Text(
+                                    text = "${preset.name} (${preset.grams}g)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -537,6 +666,58 @@ fun AddIngredientDialog(
                 enabled = isValid,
             ) {
                 Text("Add Locally")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+/**
+ * Direct numeric gram entry modal so users don't need repeated stepper taps.
+ */
+@Composable
+private fun EditGramsDialog(
+    ingredientName: String,
+    initialGrams: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var gramsText by remember(initialGrams) { mutableStateOf(initialGrams.toString()) }
+    val parsedGrams = gramsText.toIntOrNull() ?: 0
+    val isValid = parsedGrams in 1..1500
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Portion") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = ingredientName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                OutlinedTextField(
+                    value = gramsText,
+                    onValueChange = { gramsText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Weight (grams)") },
+                    supportingText = { Text("1 – 1500 g · local edit (0 tokens)") },
+                    isError = gramsText.isNotEmpty() && !isValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(parsedGrams) },
+                enabled = isValid,
+            ) {
+                Text("Save")
             }
         },
         dismissButton = {

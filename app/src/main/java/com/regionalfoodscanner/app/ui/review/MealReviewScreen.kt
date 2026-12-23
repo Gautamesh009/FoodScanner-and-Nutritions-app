@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.OfflineBolt
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,16 +40,21 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.regionalfoodscanner.app.data.model.ConfirmedIngredient
+import com.regionalfoodscanner.app.data.model.MealSource
 import com.regionalfoodscanner.app.data.model.UserGoal
 import com.regionalfoodscanner.app.ui.mock.MockMealReviewData
 import com.regionalfoodscanner.app.ui.theme.RegionalFoodScannerTheme
+import java.util.UUID
 
 /**
  * Stateful route connecting [MealReviewViewModel] to the stateless screen.
@@ -72,6 +78,7 @@ fun MealReviewRoute(
         onDismissAddDialog = viewModel::dismissAddIngredientDialog,
         onAddIngredient = viewModel::addMissingIngredient,
         onSubmitMeal = viewModel::submitConfirmedMeal,
+        onResetMeal = viewModel::resetMealReview,
         onDismissError = viewModel::dismissError,
         modifier = modifier,
     )
@@ -95,6 +102,7 @@ fun MealReviewScreen(
     onSubmitMeal: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    onResetMeal: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -179,6 +187,49 @@ fun MealReviewScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Confirm & Rate Meal")
+                        }
+                    }
+                }
+            } else if (uiState.scoreResult != null) {
+                Surface(
+                    tonalElevation = 3.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onResetMeal,
+                            enabled = !uiState.isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.height(50.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("New")
+                        }
+                        Button(
+                            onClick = onOpenCamera,
+                            enabled = !uiState.isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CameraAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Scan Next Meal")
                         }
                     }
                 }
@@ -280,6 +331,14 @@ fun MealReviewScreen(
                     }
                 }
 
+                if (uiState.hasHiddenEstimates && uiState.scoreResult == null) {
+                    item {
+                        HiddenFatNoticeBanner(
+                            hiddenItemCount = uiState.ingredients.count { it.isHiddenEstimate },
+                        )
+                    }
+                }
+
                 items(
                     items = uiState.ingredients,
                     key = { it.id },
@@ -360,7 +419,10 @@ private fun EmptyScanCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(
                         onClick = onOpenCamera,
                         enabled = enabled,
@@ -445,7 +507,86 @@ private fun MealSubmittingPreview() {
     }
 }
 
-@Preview(showBackground = true, name = "Dark Mode — Ingredient Review")
+@Preview(showBackground = true, name = "Empty — Ready to Scan")
+@Composable
+private fun MealEmptyScreenPreview() {
+    RegionalFoodScannerTheme {
+        MealReviewScreen(
+            uiState = MockMealReviewData.emptyState(),
+            onOpenCamera = {},
+            onLoadSampleMeal = {},
+            onSelectGoal = {},
+            onUpdateGrams = { _, _ -> },
+            onRemoveIngredient = {},
+            onOpenAddDialog = {},
+            onDismissAddDialog = {},
+            onAddIngredient = { _, _, _ -> },
+            onSubmitMeal = {},
+            onDismissError = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Interactive — Local Mock Flow")
+@Composable
+private fun MealReviewInteractivePreview() {
+    var state by remember { mutableStateOf(MockMealReviewData.reviewingState()) }
+    RegionalFoodScannerTheme {
+        MealReviewScreen(
+            uiState = state,
+            onOpenCamera = { state = MockMealReviewData.reviewingState() },
+            onLoadSampleMeal = { state = MockMealReviewData.reviewingState() },
+            onSelectGoal = { goal ->
+                state = state.copy(selectedGoal = goal, scoreResult = null, scoreSource = null)
+            },
+            onUpdateGrams = { id, grams ->
+                state = state.copy(
+                    ingredients = state.ingredients.map {
+                        if (it.id == id) it.copy(grams = grams, wasUserEdited = true) else it
+                    },
+                    localEditCount = state.localEditCount + 1,
+                    scoreResult = null,
+                    scoreSource = null,
+                )
+            },
+            onRemoveIngredient = { id ->
+                state = state.copy(
+                    ingredients = state.ingredients.filterNot { it.id == id },
+                    localEditCount = state.localEditCount + 1,
+                    scoreResult = null,
+                    scoreSource = null,
+                )
+            },
+            onOpenAddDialog = { state = state.copy(showAddIngredientDialog = true) },
+            onDismissAddDialog = { state = state.copy(showAddIngredientDialog = false) },
+            onAddIngredient = { name, grams, isHidden ->
+                state = state.copy(
+                    ingredients = state.ingredients + ConfirmedIngredient(
+                        id = "preview_${UUID.randomUUID()}",
+                        name = name,
+                        grams = grams,
+                        isHiddenEstimate = isHidden,
+                        wasUserEdited = true,
+                    ),
+                    localEditCount = state.localEditCount + 1,
+                    showAddIngredientDialog = false,
+                    scoreResult = null,
+                    scoreSource = null,
+                )
+            },
+            onSubmitMeal = {
+                state = state.copy(
+                    scoreResult = MockMealReviewData.sampleScore,
+                    scoreSource = MealSource.REPEAT_CACHE,
+                )
+            },
+            onResetMeal = { state = MockMealReviewData.emptyState() },
+            onDismissError = { state = state.copy(errorMessage = null) },
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Dark Mode — Meal Rated")
 @Composable
 private fun MealReviewDarkPreview() {
     RegionalFoodScannerTheme(darkTheme = true) {

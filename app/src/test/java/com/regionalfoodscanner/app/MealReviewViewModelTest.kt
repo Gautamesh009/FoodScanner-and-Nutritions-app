@@ -91,6 +91,50 @@ class MealReviewViewModelTest {
         assertEquals(4.0, viewModel.uiState.value.scoreResult?.goalScore ?: 0.0, 0.001)
     }
 
+    @Test
+    fun resetMealReview_clearsIngredientsAndScoreLocally() = runTest {
+        // Arrange
+        val fakeRepo = FakeFoodScannerRepository()
+        val viewModel = MealReviewViewModel(fakeRepo)
+        advanceUntilIdle()
+        viewModel.loadSampleMeal()
+        viewModel.submitConfirmedMeal()
+        advanceUntilIdle()
+
+        // Act
+        viewModel.resetMealReview()
+
+        // Assert
+        val state = viewModel.uiState.value
+        assertTrue(state.ingredients.isEmpty())
+        assertEquals(null, state.scoreResult)
+        assertEquals(0, state.localEditCount)
+        assertEquals(0, fakeRepo.detectCalls)
+        assertEquals(1, fakeRepo.scoreCalls)
+    }
+
+    @Test
+    fun localEdits_areIgnoredWhileScoreRequestIsInFlight() = runTest {
+        // Arrange
+        val gate = CompletableDeferred<Unit>()
+        val fakeRepo = FakeFoodScannerRepository(scoreGate = gate)
+        val viewModel = MealReviewViewModel(fakeRepo)
+        advanceUntilIdle()
+        viewModel.loadSampleMeal()
+        val first = viewModel.uiState.value.ingredients.first()
+
+        // Act
+        viewModel.submitConfirmedMeal()
+        viewModel.updateIngredientGrams(first.id, 999)
+        viewModel.removeIngredient(first.id)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        // Assert
+        assertEquals(0, viewModel.uiState.value.localEditCount)
+        assertEquals(first.grams, viewModel.uiState.value.ingredients.first().grams)
+    }
+
     private class FakeFoodScannerRepository(
         private val scoreGate: CompletableDeferred<Unit>? = null,
     ) : FoodScannerRepository {

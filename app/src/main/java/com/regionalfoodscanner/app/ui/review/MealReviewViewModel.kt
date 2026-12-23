@@ -136,6 +136,7 @@ class MealReviewViewModel(
     // ---- Step 2: Purely local human-in-the-loop edits (ZERO cloud calls) ----
 
     fun updateIngredientGrams(ingredientId: String, newGrams: Int) {
+        if (_uiState.value.isBusy) return
         val clamped = newGrams.coerceIn(1, MAX_INGREDIENT_GRAMS)
         _uiState.update { state ->
             state.copy(
@@ -154,6 +155,7 @@ class MealReviewViewModel(
     }
 
     fun removeIngredient(ingredientId: String) {
+        if (_uiState.value.isBusy) return
         _uiState.update { state ->
             state.copy(
                 ingredients = state.ingredients.filterNot { it.id == ingredientId },
@@ -238,6 +240,22 @@ class MealReviewViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun resetMealReview() {
+        if (_uiState.value.isBusy) return
+        _uiState.update { state ->
+            state.copy(
+                mealName = "",
+                cuisineTag = "Indian Home-Cooked",
+                ingredients = emptyList(),
+                scoreResult = null,
+                scoreSource = null,
+                localEditCount = 0,
+                errorMessage = null,
+                showAddIngredientDialog = false,
+            )
         }
     }
 

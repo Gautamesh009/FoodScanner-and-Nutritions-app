@@ -140,4 +140,11 @@ object MockMealReviewData {
     fun submittingState(): MealReviewUiState = reviewingState().copy(
         isSubmittingScore = true,
     )
+
+    fun emptyState(): MealReviewUiState = MealReviewUiState(
+        selectedGoal = UserGoal.FAT_LOSS,
+        dailySummary = sampleDailySummary,
+        quotaStatus = ScanQuotaStatus(usedToday = 2, dailyCap = 12),
+        offlineSuggestions = sampleSuggestions,
+    )
 }
