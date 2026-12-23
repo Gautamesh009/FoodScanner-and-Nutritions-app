@@ -1,10 +1,11 @@
 package com.regionalfoodscanner.app.data.remote
 
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.tasks.await
+import kotlin.getValue
 
 /**
  * Handles silent anonymous authentication on launch and optional Google Sign-In linking.
@@ -12,7 +13,7 @@ import kotlinx.coroutines.tasks.await
  */
 class FirebaseAuthManager {
 
-    private val auth by lazy { Firebase.auth }
+    private val auth by lazy { FirebaseAuth.getInstance() }
 
     val currentUser: FirebaseUser?
         get() = runCatching { auth.currentUser }.getOrNull()

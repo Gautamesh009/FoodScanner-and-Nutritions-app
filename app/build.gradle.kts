@@ -3,6 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.google.services)
     // Apply google-services when app/google-services.json is placed locally.
     // Never commit API keys or production google-services.json to public repos.
     // alias(libs.plugins.google.services)
@@ -36,7 +37,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            //applicationIdSuffix = ".debug"
             isDebuggable = true
         }
     }
