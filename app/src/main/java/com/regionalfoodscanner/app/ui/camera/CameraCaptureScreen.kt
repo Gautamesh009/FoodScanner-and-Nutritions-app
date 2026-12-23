@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -25,17 +26,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,10 +81,41 @@ fun CameraCaptureScreen(
     }
     var isCompressing by remember { mutableStateOf(false) }
     var captureError by remember { mutableStateOf<String?>(null) }
+    var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val imageCapture = remember {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             .build()
+    }
+
+    val compressSelectedUri: (Uri, File?) -> Unit = { uri, tempFile ->
+        coroutineScope.launch {
+            try {
+                val jpegBytes = ImageCompressor.compressFromUri(context, uri)
+                onPhotoCompressed(jpegBytes)
+            } catch (error: Exception) {
+                captureError = "Compression failed: ${error.message}"
+            } finally {
+                tempFile?.delete()
+                isCompressing = false
+            }
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { selectedUri ->
+        if (selectedUri != null && !isProcessing && !isCompressing) {
+            captureError = null
+            isCompressing = true
+            compressSelectedUri(selectedUri, null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { boundCameraProvider?.unbindAll() }
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -147,6 +182,7 @@ fun CameraCaptureScreen(
                     cameraProviderFuture.addListener(
                         {
                             val cameraProvider = cameraProviderFuture.get()
+                            boundCameraProvider = cameraProvider
                             val preview = Preview.Builder().build().also {
                                 it.surfaceProvider = previewView.surfaceProvider
                             }
@@ -186,62 +222,71 @@ fun CameraCaptureScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Button(
-                        enabled = !isButtonBusy,
-                        onClick = {
-                            captureError = null
-                            isCompressing = true
-                            val tempFile = File.createTempFile("meal_capture_", ".jpg", context.cacheDir)
-                            val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
-                            imageCapture.takePicture(
-                                outputOptions,
-                                ContextCompat.getMainExecutor(context),
-                                object : ImageCapture.OnImageSavedCallback {
-                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                        coroutineScope.launch {
-                                            val uri = output.savedUri ?: Uri.fromFile(tempFile)
-                                            runCatching {
-                                                ImageCompressor.compressFromUri(context, uri)
-                                            }.onSuccess { jpegBytes ->
-                                                tempFile.delete()
-                                                isCompressing = false
-                                                onPhotoCompressed(jpegBytes)
-                                            }.onFailure { error ->
-                                                tempFile.delete()
-                                                isCompressing = false
-                                                captureError = "Compression failed: ${error.message}"
-                                            }
-                                        }
-                                    }
-
-                                    override fun onError(exception: ImageCaptureException) {
-                                        tempFile.delete()
-                                        isCompressing = false
-                                        captureError = "Capture failed: ${exception.message}"
-                                    }
-                                },
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isButtonBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                        OutlinedButton(
+                            enabled = !isButtonBusy,
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Compressing (1024px)...")
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.CameraAlt,
-                                    contentDescription = null,
+                            },
+                            modifier = Modifier.height(52.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoLibrary,
+                                contentDescription = "Pick photo from gallery",
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Gallery")
+                        }
+                        Button(
+                            enabled = !isButtonBusy,
+                            onClick = {
+                                captureError = null
+                                isCompressing = true
+                                val tempFile = File.createTempFile("meal_capture_", ".jpg", context.cacheDir)
+                                val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
+                                imageCapture.takePicture(
+                                    outputOptions,
+                                    ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageSavedCallback {
+                                        override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                            val uri = output.savedUri ?: Uri.fromFile(tempFile)
+                                            compressSelectedUri(uri, tempFile)
+                                        }
+
+                                        override fun onError(exception: ImageCaptureException) {
+                                            tempFile.delete()
+                                            isCompressing = false
+                                            captureError = "Capture failed: ${exception.message}"
+                                        }
+                                    },
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Capture & Detect Ingredients")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isButtonBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Compressing...")
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CameraAlt,
+                                        contentDescription = null,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Capture")
+                                }
                             }
                         }
                     }

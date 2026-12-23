@@ -33,4 +33,13 @@ class ImageCompressorLogicTest {
         assertEquals(800, result.width)
         assertEquals(600, result.height)
     }
+
+    @Test
+    fun computeInSampleSize_downsamplesLargePhotosSafely() {
+        // Act & Assert
+        assertEquals(4, ImageCompressor.computeInSampleSize(4096, 1024))
+        assertEquals(2, ImageCompressor.computeInSampleSize(2400, 1024))
+        assertEquals(1, ImageCompressor.computeInSampleSize(1024, 1024))
+        assertEquals(1, ImageCompressor.computeInSampleSize(0, 1024))
+    }
 }

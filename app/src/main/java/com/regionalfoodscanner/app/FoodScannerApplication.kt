@@ -52,6 +52,7 @@ class FoodScannerApplication : Application() {
             authManager = authManager,
             quotaRepository = quotaRepository,
             geminiAnalyzer = geminiAnalyzer,
+            remoteConfigManager = remoteConfigManager,
             isCloudAvailable = { isFirebaseConfigured },
         )
     }

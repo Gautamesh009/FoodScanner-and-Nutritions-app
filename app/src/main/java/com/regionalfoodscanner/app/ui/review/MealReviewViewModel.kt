@@ -112,7 +112,13 @@ class MealReviewViewModel(
 
         viewModelScope.launch {
             repository.detectIngredientsFromPhoto(compressedJpeg)
-                .onSuccess { detected -> applyDetectedResponse(detected) }
+                .onSuccess { detected ->
+                    applyDetectedResponse(detected)
+                    val refreshedQuota = repository.ensureSessionAndQuota()
+                    if (refreshedQuota != null) {
+                        _uiState.update { it.copy(quotaStatus = refreshedQuota) }
+                    }
+                }
                 .onFailure { error ->
                     _uiState.update {
                         it.copy(

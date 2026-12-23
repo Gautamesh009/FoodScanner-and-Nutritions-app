@@ -98,7 +98,8 @@ object ImageCompressor {
         }
     }
 
-    private fun computeInSampleSize(rawWidth: Int, targetWidth: Int): Int {
+    fun computeInSampleSize(rawWidth: Int, targetWidth: Int): Int {
+        if (rawWidth <= 0 || targetWidth <= 0) return 1
         var inSampleSize = 1
         while (rawWidth / (inSampleSize * 2) >= targetWidth) {
             inSampleSize *= 2

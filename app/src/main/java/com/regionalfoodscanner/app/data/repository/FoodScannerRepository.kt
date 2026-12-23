@@ -20,6 +20,8 @@ import com.regionalfoodscanner.app.data.preferences.UserPreferencesRepository
 import com.regionalfoodscanner.app.data.remote.FirebaseAuthManager
 import com.regionalfoodscanner.app.data.remote.FirestoreQuotaRepository
 import com.regionalfoodscanner.app.data.remote.GeminiFoodAnalyzer
+import com.regionalfoodscanner.app.data.remote.QuotaExceededException
+import com.regionalfoodscanner.app.data.remote.RemoteConfigManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -56,6 +58,7 @@ class DefaultFoodScannerRepository(
     private val authManager: FirebaseAuthManager,
     private val quotaRepository: FirestoreQuotaRepository,
     private val geminiAnalyzer: GeminiFoodAnalyzer,
+    private val remoteConfigManager: RemoteConfigManager,
     private val isCloudAvailable: () -> Boolean,
 ) : FoodScannerRepository {
 
@@ -84,6 +87,7 @@ class DefaultFoodScannerRepository(
 
     override suspend fun ensureSessionAndQuota(): ScanQuotaStatus? {
         if (!isCloudAvailable()) return null
+        remoteConfigManager.fetchAndActivate()
         val uid = authManager.ensureSignedInAnonymously().getOrNull() ?: return null
         return quotaRepository.getQuotaStatus(uid).getOrNull()
     }
@@ -94,9 +98,21 @@ class DefaultFoodScannerRepository(
         check(isCloudAvailable()) {
             "Cloud scan unavailable. Add app/google-services.json or use the sample meal flow."
         }
+        remoteConfigManager.fetchAndActivate()
         val uid = authManager.ensureSignedInAnonymously().getOrThrow()
-        quotaRepository.incrementScanCounter(uid).getOrThrow()
-        geminiAnalyzer.detectIngredients(compressedJpeg).getOrThrow()
+
+        // Fail fast if daily cap is reached before paying for a Gemini Flash call.
+        val quotaBefore = quotaRepository.getQuotaStatus(uid).getOrThrow()
+        if (quotaBefore.isExhausted) {
+            throw QuotaExceededException(
+                "Daily scan quota reached (${quotaBefore.usedToday}/${quotaBefore.dailyCap}).",
+            )
+        }
+
+        // Only increment the atomic Firestore counter after Gemini Flash succeeds.
+        val detected = geminiAnalyzer.detectIngredients(compressedJpeg).getOrThrow()
+        quotaRepository.incrementScanCounter(uid)
+        detected
     }
 
     override suspend fun scoreAndLogConfirmedMeal(
