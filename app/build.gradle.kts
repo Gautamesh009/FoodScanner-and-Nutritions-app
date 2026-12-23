@@ -101,7 +101,7 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.config)
-    releaseImplementation(libs.firebase.appcheck.playintegrity)
+    implementation(libs.firebase.appcheck.playintegrity)
     debugImplementation(libs.firebase.appcheck.debug)
 
     // Optional Google Sign-In account linking

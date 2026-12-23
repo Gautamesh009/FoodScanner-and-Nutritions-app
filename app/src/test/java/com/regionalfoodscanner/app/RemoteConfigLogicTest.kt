@@ -38,7 +38,7 @@ class RemoteConfigLogicTest {
         // Act
         val sanitized = RemoteConfigManager.sanitizeConfig(
             flashModelName = "gemini-2.5-flash",
-            flashLiteModelName = "gemini-2.5-flash-lite",
+            flashLiteModelName = "gemini-3.5-flash-lite",
             detectIngredientsPrompt = "Custom Step 1",
             scoreMealPrompt = "Custom Step 3",
             dailyScanQuotaCap = 999,

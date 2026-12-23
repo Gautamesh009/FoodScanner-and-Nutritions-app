@@ -134,7 +134,7 @@ class RemoteConfigManager {
 
         fun defaultConfig(): RemoteAiConfig = RemoteAiConfig(
             flashModelName = "gemini-2.5-flash",
-            flashLiteModelName = "gemini-2.5-flash-lite",
+            flashLiteModelName = "gemini-3.5-flash-lite",
             detectIngredientsPrompt = """
                 Identify every distinct visible food item and likely hidden cooking fat
                 (ghee, tadka oil, butter, cream) in this regional/home-cooked meal photo.
