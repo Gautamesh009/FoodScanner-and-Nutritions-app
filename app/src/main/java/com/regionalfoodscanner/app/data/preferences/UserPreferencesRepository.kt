@@ -52,6 +52,10 @@ class UserPreferencesRepository(private val context: Context) {
         prefs[Keys.PREFER_VEGETARIAN] ?: false
     }
 
+    val repeatCacheEnabled: Flow<Boolean> = context.userPreferencesDataStore.data.map { prefs ->
+        prefs[Keys.ENABLE_REPEAT_CACHE] ?: true
+    }
+
     suspend fun updateGoal(goal: UserGoal) {
         context.userPreferencesDataStore.edit { prefs ->
             prefs[Keys.USER_GOAL] = goal.name

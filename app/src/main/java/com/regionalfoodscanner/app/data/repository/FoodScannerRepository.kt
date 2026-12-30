@@ -11,6 +11,7 @@ import com.regionalfoodscanner.app.data.model.ConfirmedIngredient
 import com.regionalfoodscanner.app.data.model.DailyMacroSummary
 import com.regionalfoodscanner.app.data.model.DetectIngredientsResponse
 import com.regionalfoodscanner.app.data.model.LoggedMealRecord
+import com.regionalfoodscanner.app.data.model.MacroTargets
 import com.regionalfoodscanner.app.data.model.MealScoreResponse
 import com.regionalfoodscanner.app.data.model.MealSource
 import com.regionalfoodscanner.app.data.model.RecipeSuggestion
@@ -57,7 +58,11 @@ interface FoodScannerRepository {
     fun observeTodayMeals(): Flow<List<LoggedMealRecord>> = kotlinx.coroutines.flow.flowOf(emptyList())
     fun observeAllOfflineRecipes(): Flow<List<RecipeSuggestion>> = kotlinx.coroutines.flow.flowOf(emptyList())
     fun observePreferVegetarian(): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
+    fun observeRepeatCacheEnabled(): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)
+    fun observeMacroTargets(): Flow<MacroTargets> = kotlinx.coroutines.flow.flowOf(MacroTargets())
+    suspend fun updateCustomTargets(targets: MacroTargets) {}
     suspend fun setPreferVegetarian(enabled: Boolean) {}
+    suspend fun setRepeatCacheEnabled(enabled: Boolean) {}
     suspend fun deleteLoggedMeal(mealId: Long) {}
     suspend fun logOfflineRecipe(recipe: RecipeSuggestion, userGoal: UserGoal) {}
 }
@@ -137,8 +142,9 @@ class DefaultFoodScannerRepository(
         val nowMs = System.currentTimeMillis()
         val today = LocalDate.now().toEpochDay()
 
-        // 1) Repeat-meal cache check (0 cloud tokens!)
-        val cached = mealDao.findCachedMeal(signature, userGoal)
+        // 1) Repeat-meal cache check (0 cloud tokens!) when enabled in Settings
+        val useRepeatCache = preferencesRepository.repeatCacheEnabled.first()
+        val cached = if (useRepeatCache) mealDao.findCachedMeal(signature, userGoal) else null
         val (score, source, updatedQuota) = if (cached != null) {
             mealDao.recordCacheHit(signature, userGoal, nowMs)
             Triple(
@@ -185,6 +191,7 @@ class DefaultFoodScannerRepository(
             score = score,
             source = source,
             signature = signature,
+            cacheResult = useRepeatCache,
         )
         ScoredMealResult(score = score, source = source, updatedQuota = updatedQuota)
     }
@@ -224,8 +231,20 @@ class DefaultFoodScannerRepository(
 
     override fun observePreferVegetarian(): Flow<Boolean> = preferencesRepository.preferVegetarian
 
+    override fun observeRepeatCacheEnabled(): Flow<Boolean> = preferencesRepository.repeatCacheEnabled
+
+    override fun observeMacroTargets(): Flow<MacroTargets> = preferencesRepository.macroTargets
+
+    override suspend fun updateCustomTargets(targets: MacroTargets) {
+        preferencesRepository.updateCustomTargets(targets)
+    }
+
     override suspend fun setPreferVegetarian(enabled: Boolean) {
         preferencesRepository.setPreferVegetarian(enabled)
+    }
+
+    override suspend fun setRepeatCacheEnabled(enabled: Boolean) {
+        preferencesRepository.setRepeatCacheEnabled(enabled)
     }
 
     override suspend fun deleteLoggedMeal(mealId: Long) {
@@ -304,6 +323,7 @@ class DefaultFoodScannerRepository(
         score: MealScoreResponse,
         source: MealSource,
         signature: String,
+        cacheResult: Boolean,
     ) {
         val mealEntity = MealLogEntity(
             epochDay = today,
@@ -332,7 +352,7 @@ class DefaultFoodScannerRepository(
         }
         mealDao.insertMealWithIngredients(mealEntity, ingredientEntities)
 
-        if (source == MealSource.CLOUD_FLASH_LITE && signature.isNotBlank()) {
+        if (cacheResult && source == MealSource.CLOUD_FLASH_LITE && signature.isNotBlank()) {
             mealDao.upsertCachedMeal(
                 RepeatMealCacheEntity(
                     cacheSignature = signature,

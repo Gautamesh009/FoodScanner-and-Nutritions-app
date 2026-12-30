@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -27,11 +28,15 @@ import com.regionalfoodscanner.app.ui.history.MealHistoryRoute
 import com.regionalfoodscanner.app.ui.history.MealHistoryViewModel
 import com.regionalfoodscanner.app.ui.review.MealReviewRoute
 import com.regionalfoodscanner.app.ui.review.MealReviewViewModel
+import com.regionalfoodscanner.app.ui.settings.FirebaseAccountLinker
+import com.regionalfoodscanner.app.ui.settings.SettingsRoute
+import com.regionalfoodscanner.app.ui.settings.SettingsViewModel
 import com.regionalfoodscanner.app.ui.theme.RegionalFoodScannerTheme
 
 private enum class AppDestination(val label: String) {
     REVIEW("Review"),
     HISTORY("History"),
+    SETTINGS("Settings"),
 }
 
 class MainActivity : ComponentActivity() {
@@ -44,6 +49,17 @@ class MainActivity : ComponentActivity() {
     private val historyViewModel: MealHistoryViewModel by viewModels {
         val app = application as FoodScannerApplication
         MealHistoryViewModel.Factory(app.foodScannerRepository)
+    }
+
+    private val settingsViewModel: SettingsViewModel by viewModels {
+        val app = application as FoodScannerApplication
+        SettingsViewModel.Factory(
+            repository = app.foodScannerRepository,
+            accountLinker = FirebaseAccountLinker(
+                authManager = app.authManager,
+                isCloudAvailable = { app.isFirebaseConfigured },
+            ),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +109,17 @@ class MainActivity : ComponentActivity() {
                                     },
                                     label = { Text(AppDestination.HISTORY.label) },
                                 )
+                                NavigationBarItem(
+                                    selected = destination == AppDestination.SETTINGS,
+                                    onClick = { destination = AppDestination.SETTINGS },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Tune,
+                                            contentDescription = "Profile and settings",
+                                        )
+                                    },
+                                    label = { Text(AppDestination.SETTINGS.label) },
+                                )
                             }
                         },
                     ) { outerPadding ->
@@ -105,6 +132,9 @@ class MainActivity : ComponentActivity() {
                                 AppDestination.HISTORY -> MealHistoryRoute(
                                     viewModel = historyViewModel,
                                     onOpenScanner = { destination = AppDestination.REVIEW },
+                                )
+                                AppDestination.SETTINGS -> SettingsRoute(
+                                    viewModel = settingsViewModel,
                                 )
                             }
                         }
