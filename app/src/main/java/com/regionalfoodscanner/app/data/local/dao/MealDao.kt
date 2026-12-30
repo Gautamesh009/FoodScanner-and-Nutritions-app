@@ -87,4 +87,7 @@ interface MealDao {
         """,
     )
     suspend fun recordCacheHit(signature: String, goal: UserGoal, nowEpochMs: Long)
+
+    @Query("DELETE FROM meal_logs WHERE id = :mealId")
+    suspend fun deleteMealById(mealId: Long)
 }

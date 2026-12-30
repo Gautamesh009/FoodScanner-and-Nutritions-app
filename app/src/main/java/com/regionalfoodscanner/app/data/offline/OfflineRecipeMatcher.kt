@@ -35,6 +35,30 @@ object OfflineRecipeMatcher {
             .toList()
     }
 
+    /**
+     * Pure filter/rank helper used by the Offline Recipe Balancer browser.
+     */
+    fun filterSuggestions(
+        catalog: List<RecipeSuggestion>,
+        remainingCalories: Int,
+        remainingProteinGrams: Double,
+        vegetarianOnly: Boolean,
+        onlyWithinCeilings: Boolean,
+    ): List<RecipeSuggestion> {
+        return catalog
+            .asSequence()
+            .filter { recipe -> !vegetarianOnly || recipe.isVegetarian }
+            .filter { recipe ->
+                !onlyWithinCeilings ||
+                    recipe.fitsWithinCeilings(remainingCalories, remainingProteinGrams)
+            }
+            .sortedByDescending { recipe ->
+                val safeCalories = recipe.calories.coerceAtLeast(1).toDouble()
+                (recipe.proteinGrams * 4.0) / safeCalories
+            }
+            .toList()
+    }
+
     private fun rankScore(recipe: OfflineRecipeEntity, goal: UserGoal): Double {
         val safeCalories = recipe.calories.coerceAtLeast(1).toDouble()
         val proteinDensity = (recipe.proteinGrams * 4.0) / safeCalories
@@ -47,7 +71,7 @@ object OfflineRecipeMatcher {
         }
     }
 
-    private fun OfflineRecipeEntity.toSuggestion(): RecipeSuggestion = RecipeSuggestion(
+    fun OfflineRecipeEntity.toSuggestion(): RecipeSuggestion = RecipeSuggestion(
         id = id,
         name = name,
         cuisineTag = cuisineTag,

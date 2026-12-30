@@ -67,6 +67,31 @@ data class RecipeSuggestion(
     val prepMinutes: Int,
     val isVegetarian: Boolean,
     val keyIngredients: List<String>,
+) {
+    fun fitsWithinCeilings(
+        remainingCalories: Int,
+        remainingProteinGrams: Double,
+    ): Boolean = calories <= remainingCalories && proteinGrams <= remainingProteinGrams
+}
+
+/**
+ * Logged meal with its verified ingredients for Today's Meal History display.
+ */
+data class LoggedMealRecord(
+    val id: Long,
+    val mealName: String,
+    val cuisineTag: String,
+    val timestampEpochMs: Long,
+    val userGoal: UserGoal,
+    val calories: Int,
+    val proteinGrams: Double,
+    val carbsGrams: Double,
+    val fatsGrams: Double,
+    val fiberGrams: Double,
+    val goalScore: Double,
+    val actionableTip: String,
+    val source: MealSource,
+    val ingredients: List<ConfirmedIngredient>,
 )
 
 /**

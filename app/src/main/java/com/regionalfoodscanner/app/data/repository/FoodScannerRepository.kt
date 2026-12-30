@@ -5,10 +5,12 @@ import com.regionalfoodscanner.app.data.local.dao.MealDao
 import com.regionalfoodscanner.app.data.local.dao.OfflineRecipeDao
 import com.regionalfoodscanner.app.data.local.entity.MealIngredientEntity
 import com.regionalfoodscanner.app.data.local.entity.MealLogEntity
+import com.regionalfoodscanner.app.data.local.entity.MealWithIngredients
 import com.regionalfoodscanner.app.data.local.entity.RepeatMealCacheEntity
 import com.regionalfoodscanner.app.data.model.ConfirmedIngredient
 import com.regionalfoodscanner.app.data.model.DailyMacroSummary
 import com.regionalfoodscanner.app.data.model.DetectIngredientsResponse
+import com.regionalfoodscanner.app.data.model.LoggedMealRecord
 import com.regionalfoodscanner.app.data.model.MealScoreResponse
 import com.regionalfoodscanner.app.data.model.MealSource
 import com.regionalfoodscanner.app.data.model.RecipeSuggestion
@@ -16,6 +18,7 @@ import com.regionalfoodscanner.app.data.model.ScanQuotaStatus
 import com.regionalfoodscanner.app.data.model.UserGoal
 import com.regionalfoodscanner.app.data.model.toCacheSignature
 import com.regionalfoodscanner.app.data.offline.OfflineRecipeMatcher
+import com.regionalfoodscanner.app.data.offline.OfflineRecipeMatcher.toSuggestion
 import com.regionalfoodscanner.app.data.preferences.UserPreferencesRepository
 import com.regionalfoodscanner.app.data.remote.FirebaseAuthManager
 import com.regionalfoodscanner.app.data.remote.FirestoreQuotaRepository
@@ -25,6 +28,8 @@ import com.regionalfoodscanner.app.data.remote.RemoteConfigManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import java.time.LocalDate
 
 data class ScoredMealResult(
@@ -49,6 +54,12 @@ interface FoodScannerRepository {
         remainingProteinGrams: Double,
         goal: UserGoal,
     ): List<RecipeSuggestion>
+    fun observeTodayMeals(): Flow<List<LoggedMealRecord>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeAllOfflineRecipes(): Flow<List<RecipeSuggestion>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observePreferVegetarian(): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
+    suspend fun setPreferVegetarian(enabled: Boolean) {}
+    suspend fun deleteLoggedMeal(mealId: Long) {}
+    suspend fun logOfflineRecipe(recipe: RecipeSuggestion, userGoal: UserGoal) {}
 }
 
 class DefaultFoodScannerRepository(
@@ -183,9 +194,7 @@ class DefaultFoodScannerRepository(
         remainingProteinGrams: Double,
         goal: UserGoal,
     ): List<RecipeSuggestion> {
-        if (recipeDao.countRecipes() == 0) {
-            recipeDao.insertAll(OfflineRecipeSeedData.recipes)
-        }
+        ensureOfflineRecipesSeeded()
         val vegOnly = preferencesRepository.preferVegetarian.first()
         val candidates = recipeDao.findRecipesWithinCeilings(
             maxCalories = remainingCalories,
@@ -200,6 +209,90 @@ class DefaultFoodScannerRepository(
             limit = 3,
         )
     }
+
+    override fun observeTodayMeals(): Flow<List<LoggedMealRecord>> {
+        val today = LocalDate.now().toEpochDay()
+        return mealDao.observeMealsWithIngredientsForDay(today)
+            .map { rows -> rows.map { it.toLoggedMealRecord() } }
+    }
+
+    override fun observeAllOfflineRecipes(): Flow<List<RecipeSuggestion>> {
+        return recipeDao.observeAllRecipes()
+            .onStart { ensureOfflineRecipesSeeded() }
+            .map { entities -> entities.map { it.toSuggestion() } }
+    }
+
+    override fun observePreferVegetarian(): Flow<Boolean> = preferencesRepository.preferVegetarian
+
+    override suspend fun setPreferVegetarian(enabled: Boolean) {
+        preferencesRepository.setPreferVegetarian(enabled)
+    }
+
+    override suspend fun deleteLoggedMeal(mealId: Long) {
+        mealDao.deleteMealById(mealId)
+    }
+
+    override suspend fun logOfflineRecipe(recipe: RecipeSuggestion, userGoal: UserGoal) {
+        val today = LocalDate.now().toEpochDay()
+        val nowMs = System.currentTimeMillis()
+        val mealEntity = MealLogEntity(
+            epochDay = today,
+            timestampEpochMs = nowMs,
+            mealName = recipe.name,
+            cuisineTag = recipe.cuisineTag,
+            userGoal = userGoal,
+            calories = recipe.calories,
+            proteinGrams = recipe.proteinGrams,
+            carbsGrams = recipe.carbsGrams,
+            fatsGrams = recipe.fatsGrams,
+            fiberGrams = recipe.fiberGrams,
+            goalScore = 4.3,
+            actionableTip = "Logged offline from your balanced recipe catalog (${recipe.prepMinutes} min prep).",
+            source = MealSource.OFFLINE_ESTIMATE,
+            cacheSignature = "offline_recipe_${recipe.id}_${recipe.name.lowercase()}",
+        )
+        val ingredientEntities = recipe.keyIngredients.map { name ->
+            MealIngredientEntity(
+                mealId = 0,
+                name = name,
+                grams = 0,
+                isHiddenEstimate = false,
+                wasUserEdited = false,
+            )
+        }
+        mealDao.insertMealWithIngredients(mealEntity, ingredientEntities)
+    }
+
+    private suspend fun ensureOfflineRecipesSeeded() {
+        if (recipeDao.countRecipes() == 0) {
+            recipeDao.insertAll(OfflineRecipeSeedData.recipes)
+        }
+    }
+
+    private fun MealWithIngredients.toLoggedMealRecord(): LoggedMealRecord = LoggedMealRecord(
+        id = meal.id,
+        mealName = meal.mealName,
+        cuisineTag = meal.cuisineTag,
+        timestampEpochMs = meal.timestampEpochMs,
+        userGoal = meal.userGoal,
+        calories = meal.calories,
+        proteinGrams = meal.proteinGrams,
+        carbsGrams = meal.carbsGrams,
+        fatsGrams = meal.fatsGrams,
+        fiberGrams = meal.fiberGrams,
+        goalScore = meal.goalScore,
+        actionableTip = meal.actionableTip,
+        source = meal.source,
+        ingredients = ingredients.map { item ->
+            ConfirmedIngredient(
+                id = "logged_${item.id}",
+                name = item.name,
+                grams = item.grams,
+                isHiddenEstimate = item.isHiddenEstimate,
+                wasUserEdited = item.wasUserEdited,
+            )
+        },
+    )
 
     private suspend fun persistMealAndCache(
         today: Long,
