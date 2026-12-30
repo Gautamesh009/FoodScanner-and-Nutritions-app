@@ -95,6 +95,33 @@ data class LoggedMealRecord(
 )
 
 /**
+ * Single calendar day point rendered in the 7-day Compose Canvas chart.
+ */
+data class DayTrendPoint(
+    val epochDay: Long,
+    val dayLabel: String,
+    val caloriesConsumed: Int,
+    val proteinConsumed: Double,
+    val avgGoalScore: Double,
+    val mealsLoggedCount: Int,
+)
+
+/**
+ * Aggregated 7-day offline nutrition metrics calculated from RoomDB.
+ */
+data class WeeklyInsightsSummary(
+    val targets: MacroTargets = MacroTargets(),
+    val days: List<DayTrendPoint> = emptyList(),
+    val avgCalories: Int = 0,
+    val avgProteinGrams: Double = 0.0,
+    val avgGoalScore: Double = 0.0,
+    val daysWithinCalorieTarget: Int = 0,
+    val daysMeetingProteinTarget: Int = 0,
+    val activeStreakDays: Int = 0,
+    val totalMealsLogged: Int = 0,
+)
+
+/**
  * Snapshot of the user's daily scan quota from Firestore.
  */
 data class ScanQuotaStatus(

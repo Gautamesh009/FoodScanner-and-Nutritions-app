@@ -24,6 +24,17 @@ data class DailyTotalsRow(
     val mealsLoggedCount: Int,
 )
 
+/**
+ * Grouped daily nutrition summary row for 7-day trend insights.
+ */
+data class DailyInsightRow(
+    val epochDay: Long,
+    val caloriesConsumed: Int,
+    val proteinConsumed: Double,
+    val avgGoalScore: Double,
+    val mealsLoggedCount: Int,
+)
+
 @Dao
 interface MealDao {
 
@@ -87,6 +98,25 @@ interface MealDao {
         """,
     )
     suspend fun recordCacheHit(signature: String, goal: UserGoal, nowEpochMs: Long)
+
+    @Query(
+        """
+        SELECT
+            epochDay,
+            COALESCE(SUM(calories), 0) AS caloriesConsumed,
+            COALESCE(SUM(proteinGrams), 0.0) AS proteinConsumed,
+            COALESCE(AVG(goalScore), 0.0) AS avgGoalScore,
+            COUNT(*) AS mealsLoggedCount
+        FROM meal_logs
+        WHERE epochDay BETWEEN :startEpochDay AND :endEpochDay
+        GROUP BY epochDay
+        ORDER BY epochDay ASC
+        """,
+    )
+    fun observeDailyInsightsBetween(
+        startEpochDay: Long,
+        endEpochDay: Long,
+    ): Flow<List<DailyInsightRow>>
 
     @Query("DELETE FROM meal_logs WHERE id = :mealId")
     suspend fun deleteMealById(mealId: Long)

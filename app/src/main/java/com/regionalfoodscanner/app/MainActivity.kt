@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Tune
@@ -26,6 +27,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.regionalfoodscanner.app.ui.camera.CameraCaptureScreen
 import com.regionalfoodscanner.app.ui.history.MealHistoryRoute
 import com.regionalfoodscanner.app.ui.history.MealHistoryViewModel
+import com.regionalfoodscanner.app.ui.insights.InsightsRoute
+import com.regionalfoodscanner.app.ui.insights.InsightsViewModel
 import com.regionalfoodscanner.app.ui.review.MealReviewRoute
 import com.regionalfoodscanner.app.ui.review.MealReviewViewModel
 import com.regionalfoodscanner.app.ui.settings.FirebaseAccountLinker
@@ -36,6 +39,7 @@ import com.regionalfoodscanner.app.ui.theme.RegionalFoodScannerTheme
 private enum class AppDestination(val label: String) {
     REVIEW("Review"),
     HISTORY("History"),
+    INSIGHTS("Insights"),
     SETTINGS("Settings"),
 }
 
@@ -49,6 +53,11 @@ class MainActivity : ComponentActivity() {
     private val historyViewModel: MealHistoryViewModel by viewModels {
         val app = application as FoodScannerApplication
         MealHistoryViewModel.Factory(app.foodScannerRepository)
+    }
+
+    private val insightsViewModel: InsightsViewModel by viewModels {
+        val app = application as FoodScannerApplication
+        InsightsViewModel.Factory(app.foodScannerRepository)
     }
 
     private val settingsViewModel: SettingsViewModel by viewModels {
@@ -110,6 +119,17 @@ class MainActivity : ComponentActivity() {
                                     label = { Text(AppDestination.HISTORY.label) },
                                 )
                                 NavigationBarItem(
+                                    selected = destination == AppDestination.INSIGHTS,
+                                    onClick = { destination = AppDestination.INSIGHTS },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.BarChart,
+                                            contentDescription = "Weekly insights",
+                                        )
+                                    },
+                                    label = { Text(AppDestination.INSIGHTS.label) },
+                                )
+                                NavigationBarItem(
                                     selected = destination == AppDestination.SETTINGS,
                                     onClick = { destination = AppDestination.SETTINGS },
                                     icon = {
@@ -132,6 +152,9 @@ class MainActivity : ComponentActivity() {
                                 AppDestination.HISTORY -> MealHistoryRoute(
                                     viewModel = historyViewModel,
                                     onOpenScanner = { destination = AppDestination.REVIEW },
+                                )
+                                AppDestination.INSIGHTS -> InsightsRoute(
+                                    viewModel = insightsViewModel,
                                 )
                                 AppDestination.SETTINGS -> SettingsRoute(
                                     viewModel = settingsViewModel,

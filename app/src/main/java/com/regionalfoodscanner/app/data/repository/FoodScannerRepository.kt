@@ -17,9 +17,11 @@ import com.regionalfoodscanner.app.data.model.MealSource
 import com.regionalfoodscanner.app.data.model.RecipeSuggestion
 import com.regionalfoodscanner.app.data.model.ScanQuotaStatus
 import com.regionalfoodscanner.app.data.model.UserGoal
+import com.regionalfoodscanner.app.data.model.WeeklyInsightsSummary
 import com.regionalfoodscanner.app.data.model.toCacheSignature
 import com.regionalfoodscanner.app.data.offline.OfflineRecipeMatcher
 import com.regionalfoodscanner.app.data.offline.OfflineRecipeMatcher.toSuggestion
+import com.regionalfoodscanner.app.data.offline.WeeklyInsightsCalculator
 import com.regionalfoodscanner.app.data.preferences.UserPreferencesRepository
 import com.regionalfoodscanner.app.data.remote.FirebaseAuthManager
 import com.regionalfoodscanner.app.data.remote.FirestoreQuotaRepository
@@ -56,6 +58,8 @@ interface FoodScannerRepository {
         goal: UserGoal,
     ): List<RecipeSuggestion>
     fun observeTodayMeals(): Flow<List<LoggedMealRecord>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    fun observeWeeklyInsights(windowDays: Int = 7): Flow<WeeklyInsightsSummary> =
+        kotlinx.coroutines.flow.flowOf(WeeklyInsightsSummary())
     fun observeAllOfflineRecipes(): Flow<List<RecipeSuggestion>> = kotlinx.coroutines.flow.flowOf(emptyList())
     fun observePreferVegetarian(): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
     fun observeRepeatCacheEnabled(): Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)
@@ -221,6 +225,22 @@ class DefaultFoodScannerRepository(
         val today = LocalDate.now().toEpochDay()
         return mealDao.observeMealsWithIngredientsForDay(today)
             .map { rows -> rows.map { it.toLoggedMealRecord() } }
+    }
+
+    override fun observeWeeklyInsights(windowDays: Int): Flow<WeeklyInsightsSummary> {
+        val today = LocalDate.now().toEpochDay()
+        val startDay = today - (windowDays.coerceAtLeast(1) - 1)
+        return combine(
+            preferencesRepository.macroTargets,
+            mealDao.observeDailyInsightsBetween(startEpochDay = startDay, endEpochDay = today),
+        ) { targets, rows ->
+            WeeklyInsightsCalculator.buildSummary(
+                rows = rows,
+                targets = targets,
+                endEpochDay = today,
+                windowDays = windowDays,
+            )
+        }
     }
 
     override fun observeAllOfflineRecipes(): Flow<List<RecipeSuggestion>> {
